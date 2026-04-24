@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iGUICHÊ - Painel Público (Local)</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; background: #001f3f; color: white; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+        
+        .main-call { flex: 2; display: flex; flex-direction: column; justify-content: center; align-items: center; border-bottom: 5px solid #0074D9; background: #001a35; }
+        .main-call h1 { font-size: 8rem; margin: 0; color: #FFDC00; text-transform: uppercase; text-shadow: 4px 4px 10px rgba(0,0,0,0.5); }
+        .main-call h2 { font-size: 4rem; margin: 0; color: #7FDBFF; }
+        .main-call .instruction { font-size: 2rem; margin-top: 2rem; color: white; opacity: 0.8; }
+
+        .history { flex: 1; display: flex; flex-direction: row; background: #001f3f; padding: 1rem; gap: 1rem; overflow-x: auto; }
+        .history-item { background: #003366; padding: 1rem; border-radius: 10px; min-width: 250px; display: flex; flex-direction: column; justify-content: center; align-items: center; border-left: 8px solid #0074D9; }
+        .history-item h3 { margin: 0; font-size: 1.8rem; color: #FFDC00; }
+        .history-item p { margin: 5px 0 0 0; font-size: 1.2rem; color: #7FDBFF; }
+
+        .sidebar { position: absolute; top: 20px; right: 20px; font-size: 1.5rem; background: rgba(0,0,0,0.3); padding: 10px 20px; border-radius: 50px; }
+
+        .status-badge { font-size: 0.9rem; padding: 4px 12px; border-radius: 20px; text-transform: uppercase; margin-top: 8px; font-weight: bold; }
+        .badge-chamado { background: #0074D9; color: white; }
+        .badge-atendendo { background: #28a745; color: white; }
+        .badge-atendido { background: #FF851B; color: white; }
+
+        .pulse { animation: pulse-animation 2s infinite; }
+        @keyframes pulse-animation {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <div class="sidebar" id="clock">00:00:00</div>
+
+    <div class="main-call" id="display-atual">
+        <div id="cartorio-logo-container" style="margin-bottom: 20px;"></div>
+        <h2>Aguardando chamada...</h2>
+        <h1>---</h1>
+        <div class="instruction">Por favor, aguarde sua vez</div>
+    </div>
+
+    <div class="history" id="lista-historico"></div>
+
+    <audio id="alert-sound" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" preload="auto"></audio>
+
+    <script>
+        const canal = new BroadcastChannel('iguiche_channel');
+        const alertSound = document.getElementById('alert-sound');
+
+        function atualizarRelogio() {
+            const now = new Date();
+            document.getElementById('clock').textContent = now.toLocaleTimeString();
+        }
+        setInterval(atualizarRelogio, 1000);
+        atualizarRelogio();
+
+        function getHistorico() {
+            const fila = JSON.parse(localStorage.getItem('iguiche_fila') || '[]');
+            // Filtra quem já foi chamado, está em atendimento ou já foi atendido
+            return fila.filter(p => ['chamado', 'atendendo', 'finalizado'].includes(p.status)).reverse();
+        }
+
+        function atualizarTela(pessoa) {
+            const display = document.getElementById('display-atual');
+            display.innerHTML = `
+                ${pessoa.imagemCartorio ? `<img src="${pessoa.imagemCartorio}" style="width: 150px; height: 150px; border-radius: 50%; object-fit: cover; border: 5px solid #FFDC00; margin-bottom: 20px;" class="pulse">` : ''}
+                <h2 class="pulse">${pessoa.nomeCartorio}</h2>
+                <h1 class="pulse">${pessoa.nome}</h1>
+                <div class="instruction">Dirija-se ao guichê</div>
+            `;
+            
+            // Voz Automática
+            const msg = new SpeechSynthesisUtterance(`${pessoa.nome}, dirija-se ao ${pessoa.nomeCartorio}`);
+            msg.lang = 'pt-BR';
+            window.speechSynthesis.speak(msg);
+            
+            atualizarHistorico();
+        }
+
+        function atualizarHistorico() {
+            const historico = getHistorico();
+            const list = document.getElementById('lista-historico');
+            list.innerHTML = '';
+            
+            // Os 5 últimos (pulando o atual que já está na tela principal)
+            const itens = historico.slice(1, 6);
+            
+            itens.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'history-item';
+                div.style.display = 'flex';
+                div.style.flexDirection = 'column';
+                div.style.alignItems = 'center';
+
+                let statusTexto = 'Chamado';
+                let badgeClass = 'badge-chamado';
+                
+                if (item.status === 'atendendo') {
+                    statusTexto = 'Atendendo';
+                    badgeClass = 'badge-atendendo';
+                } else if (item.status === 'finalizado') {
+                    statusTexto = 'Atendido';
+                    badgeClass = 'badge-atendido';
+                }
+
+                div.innerHTML = `
+                    ${item.imagemCartorio ? `<img src="${item.imagemCartorio}" style="width: 50px; height: 50px; border-radius: 50%; object-fit: cover; margin-bottom: 5px;">` : ''}
+                    <h3>${item.nome}</h3>
+                    <p>${item.nomeCartorio}</p>
+                    <span class="status-badge ${badgeClass}">${statusTexto}</span>
+                `;
+                list.appendChild(div);
+            });
+        }
+
+        canal.onmessage = (ev) => {
+            if (ev.data.type === 'NOVA_CHAMADA') {
+                atualizarTela(ev.data.pessoa);
+                alertSound.play().catch(e => console.log("Som bloqueado pelo browser"));
+            } else if (ev.data.type === 'FILA_ATUALIZADA') {
+                atualizarHistorico();
+            } else if (ev.data.type === 'SISTEMA_RESETADO') {
+                location.reload();
+            }
+        };
+
+        // Carregar estado inicial
+        const historicoInicial = getHistorico();
+        if (historicoInicial.length > 0) {
+            atualizarTela(historicoInicial[0]);
+        }
+    </script>
+</body>
+</html>
